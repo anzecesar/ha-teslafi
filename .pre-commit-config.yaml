@@ -1,0 +1,15 @@
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+        # Have pre-commit download Go: the system one may be too old
+        language_version: 1.24.11
+  - repo: local
+    hooks:
+      - id: no-env-secrets
+        name: Block .env files and the values in them
+        entry: python3 scripts/check_secrets.py
+        language: system
+        always_run: true
+        pass_filenames: false

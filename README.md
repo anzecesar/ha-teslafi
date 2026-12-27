@@ -58,3 +58,11 @@ Note that charging losses are not included: the energy drawn from the wall is so
 your wall charger has its own energy meter in Home Assistant, prefer that one.
 
 The `Energy added` sensor covers the current (or most recent) charge session, wherever it happened.
+
+## Development
+
+1. Copy `.env.example` to `.env` and add your TeslaFi API token. `.env` is ignored by git.
+2. Install the commit hook, which blocks commits containing secrets:
+   `uv tool install pre-commit && pre-commit install` (or use `pipx` instead of `uv tool`)
+3. Run `python3 scripts/check_api.py` to see the charging fields your car reports. It only reads
+   data, and leaves out the token, VIN and location.
