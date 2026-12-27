@@ -84,9 +84,8 @@ class TeslaFiClient:
                 raise TeslaFiApiError(f"{err}: {data.get('error_description')}")
             response: dict = data.get("response", {})
             if response.get("result") == "unauthorized":
-                raise PermissionError(
-                    f"TeslaFi response unauthorized for api key {self._api_key}: {data}"
-                )
+                # Never include the API key here: this message ends up in the logs
+                raise PermissionError("TeslaFi rejected the API key as unauthorized")
             if not response.get("result", True):
                 msg = (
                     response.get("reason")
