@@ -13,6 +13,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .base import TeslaFiBaseEntity
 from .const import DOMAIN
 from .coordinator import TeslaFiCoordinator
+from .util import _float_or_none
 
 
 async def async_setup_entry(
@@ -96,7 +97,3 @@ def _degrees_to_cardinal(deg: int) -> str:
     ]
     idx = round(deg / (360.0 / len(dirs)))
     return dirs[idx % len(dirs)]
-
-
-def _float_or_none(value: any) -> float | None:
-    return float(value) if value is not None else None

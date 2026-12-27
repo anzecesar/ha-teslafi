@@ -46,3 +46,15 @@ and place inside your Home Assistant Core installation's `custom_components` dir
 Alternatively, click on the button below to add the integration:
 
 [![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=teslafi)
+
+## Energy dashboard
+
+To track charging in Home Assistant's Energy dashboard, go to Settings --> Dashboards --> Energy,
+and add `Home Charging Energy` under **Individual devices**. It is a running total of the energy
+added to the battery while the car is plugged in within your Home zone, so charging elsewhere is
+not counted.
+
+Note that charging losses are not included: the energy drawn from the wall is somewhat higher. If
+your wall charger has its own energy meter in Home Assistant, prefer that one.
+
+The `Energy added` sensor covers the current (or most recent) charge session, wherever it happened.

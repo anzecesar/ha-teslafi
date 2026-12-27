@@ -1,9 +1,9 @@
 """Sensors"""
 
-from datetime import datetime
-from functools import cached_property
-from typing import override
+from dataclasses import asdict, dataclass
+from typing import Any, override
 
+from homeassistant.components import zone
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -26,11 +26,13 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
 from .base import TeslaFiEntity, TeslaFiSensorEntityDescription
 from .const import DOMAIN, SHIFTER_STATES
 from .coordinator import TeslaFiCoordinator
 from .model import TeslaFiTirePressure
+from .util import _float_or_none
 
 SENSORS = [
     # region Generic car info
@@ -134,9 +136,10 @@ SENSORS = [
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.ENERGY,
         entity_registry_visible_default=False,
-        state_class=SensorStateClass.TOTAL,
-        last_reset=None,
-        available=lambda u, d, h: u and d.is_plugged_in,
+        # Restarts from 0 on each plug-in, which TOTAL_INCREASING detects by itself.
+        # Stays available while unplugged, so that statistics exist at all times.
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value=lambda d, h: d.charge_energy_added,
     ),
     TeslaFiSensorEntityDescription(
         # NOTE: this field is kW as an integer, so its value is not very useful.
@@ -268,6 +271,16 @@ SENSORS = [
     # endregion
 ]
 
+HOME_CHARGING_ENERGY = TeslaFiSensorEntityDescription(
+    key="_home_charging_energy",
+    name="Home Charging Energy",
+    icon="mdi:home-lightning-bolt",
+    suggested_display_precision=2,
+    device_class=SensorDeviceClass.ENERGY,
+    state_class=SensorStateClass.TOTAL_INCREASING,
+    native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+)
+
 
 class TeslaFiSensor(TeslaFiEntity[TeslaFiSensorEntityDescription], SensorEntity):
     """Base TeslaFi Sensor"""
@@ -278,14 +291,6 @@ class TeslaFiSensor(TeslaFiEntity[TeslaFiSensorEntityDescription], SensorEntity)
             fixed := self.entity_description.fix_unit(self.coordinator.data, self.hass)
         ):
             self._attr_native_unit_of_measurement = fixed
-
-        if self.entity_description.key == "charge_energy_added":
-            if self.entity_description.state_class == SensorStateClass.TOTAL and (
-                last_reset := self.coordinator.last_charge_reset
-            ):
-                self._attr_last_reset = last_reset
-            else:
-                self._attr_last_reset = None
 
         return super()._handle_coordinator_update()
 
@@ -298,6 +303,97 @@ class TeslaFiSensor(TeslaFiEntity[TeslaFiSensorEntityDescription], SensorEntity)
         return upstream
 
 
+@dataclass
+class HomeChargingData(ExtraStoredData):
+    """Running total of the energy added at home."""
+
+    total: float = 0.0
+    """Energy added at home, in kWh."""
+    last_added: float | None = None
+    """The `charge_energy_added` value that has already been accounted for."""
+
+    @override
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    def update(self, added: float, count: bool) -> None:
+        """Account for a new `charge_energy_added` value.
+
+        :param added: The new value
+        :param count: Whether the increase belongs in the total
+        """
+        if self.last_added is None:
+            # First value ever seen: no way to know where that energy came from
+            self.last_added = added
+            return
+
+        if added < 0.9 * self.last_added:
+            # New charge session. Same threshold as Home Assistant's own
+            # TOTAL_INCREASING reset detection.
+            increase = added
+        elif added > self.last_added:
+            increase = added - self.last_added
+        else:
+            # Unchanged, or a small dip: keep the high mark to not count it twice
+            return
+
+        self.last_added = added
+        if count:
+            self.total = round(self.total + increase, 3)
+
+
+class TeslaFiHomeChargingSensor(
+    TeslaFiEntity[TeslaFiSensorEntityDescription], RestoreEntity, SensorEntity
+):
+    """Lifetime total of the energy added while plugged in at home."""
+
+    def __init__(self, coordinator: TeslaFiCoordinator) -> None:
+        super().__init__(coordinator, HOME_CHARGING_ENERGY)
+        self._data = HomeChargingData()
+        self._was_plugged_in_at_home = False
+
+    @property
+    @override
+    def native_value(self) -> float:
+        return self._data.total
+
+    @property
+    @override
+    def extra_restore_state_data(self) -> HomeChargingData:
+        return self._data
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        # Restore before subscribing to coordinator updates
+        if stored := await self.async_get_last_extra_data():
+            self._data = HomeChargingData(**stored.as_dict())
+        await super().async_added_to_hass()
+
+    def _is_home(self) -> bool | None:
+        """Whether the car is in the home zone, or None if unknown."""
+        latitude = _float_or_none(self.car.get("latitude"))
+        longitude = _float_or_none(self.car.get("longitude"))
+        home = self.hass.states.get(zone.ENTITY_ID_HOME)
+        if latitude is None or longitude is None or home is None:
+            return None
+        return zone.in_zone(home, latitude, longitude)
+
+    @override
+    def _handle_coordinator_update(self) -> None:
+        added = self.car.charge_energy_added
+        is_home = self._is_home()
+        # While the location is unknown, leave the energy to a later update
+        if added is not None and is_home is not None:
+            plugged_in_at_home = is_home and bool(self.car.is_plugged_in)
+            # The last bit of energy may only show up after unplugging
+            self._data.update(
+                added,
+                count=plugged_in_at_home or (is_home and self._was_plugged_in_at_home),
+            )
+            self._was_plugged_in_at_home = plugged_in_at_home
+        super()._handle_coordinator_update()
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
@@ -306,7 +402,7 @@ async def async_setup_entry(
     """Set up from config entry"""
     coordinator: TeslaFiCoordinator
     coordinator = hass.data[DOMAIN][config_entry.entry_id]["coordinator"]
-    entities: list[TeslaFiSensor] = []
+    entities: list[SensorEntity] = [TeslaFiHomeChargingSensor(coordinator)]
     entities.extend(
         [TeslaFiSensor(coordinator, description) for description in SENSORS]
     )

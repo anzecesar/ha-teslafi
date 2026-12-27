@@ -16,6 +16,11 @@ def _int_or_none(src: str | None) -> int | None:
     return None if src is None else int(float(src))
 
 
+def _float_or_none(src: str | float | None) -> float | None:
+    """Parse a float, treating missing and empty values as None."""
+    return None if src is None or src == "" else float(src)
+
+
 def _convert_to_bool(value: any) -> bool | None:
     """Convert the TeslaFi value to a boolean"""
     if isinstance(value, bool):

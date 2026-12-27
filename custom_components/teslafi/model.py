@@ -12,6 +12,7 @@ from homeassistant.const import UnitOfPressure
 from .const import SHIFTER_STATES, TESLAFI_DATE_FORMAT, VIN_YEARS
 from .util import (
     _convert_to_bool,
+    _float_or_none,
     _int_or_none,
     _is_state,
     _is_state_in,
@@ -181,6 +182,15 @@ class TeslaFiVehicle(UserDict):
     def charge_session_number(self) -> int | None:
         """The current charge session number."""
         return n if (n := _int_or_none(self.get("chargeNumber"))) != 0 else None
+
+    @property
+    def charge_energy_added(self) -> float | None:
+        """Energy added to the battery since the car was plugged in, in kWh.
+
+        This keeps its last value after unplugging, and restarts from 0 on the
+        next plug-in.
+        """
+        return _float_or_none(self.get("charge_energy_added"))
 
     @property
     def is_plugged_in(self) -> bool | None:
