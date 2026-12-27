@@ -52,7 +52,8 @@ Alternatively, click on the button below to add the integration:
 To track charging in Home Assistant's Energy dashboard, go to Settings --> Dashboards --> Energy,
 and add `Home Charging Energy` under **Individual devices**. It is a running total of the energy
 added to the battery while the car is plugged in within your Home zone, so charging elsewhere is
-not counted.
+not counted. For the optional **Device power consumption** field, select `Home Charging Power`,
+which is 0 W unless the car is charging at home.
 
 Note that charging losses are not included: the energy drawn from the wall is somewhat higher. If
 your wall charger has its own energy meter in Home Assistant, prefer that one.

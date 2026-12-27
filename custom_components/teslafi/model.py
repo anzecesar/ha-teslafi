@@ -231,6 +231,30 @@ class TeslaFiVehicle(UserDict):
         return _int_or_none(self.get("charger_voltage"))
 
     @property
+    def charging_power(self) -> float | None:
+        """Power drawn from the charger, in Watts. 0 when not charging.
+
+        For AC this is volts * amps * phases, because `charger_power` is rounded
+        to whole kW. DC fast chargers do not report usable amps or phases, so
+        `charger_power` is used there.
+        """
+        if self.is_sleeping or not self.is_charging:
+            return 0.0
+        power = _float_or_none(self.get("charger_power"))
+        reported = None if power is None else power * 1000
+        volts = _float_or_none(self.get("charger_voltage"))
+        amps = _float_or_none(self.get("charger_actual_current"))
+        phases = _int_or_none(self.get("charger_phases") or None)
+        if self.is_fast_charger or volts is None or amps is None or not phases:
+            return reported
+
+        per_phase = volts * amps
+        if phases == 2 and reported and per_phase and round(reported / per_phase) == 3:
+            # Tesla can report 2 phases when charging on 3
+            phases = 3
+        return per_phase * phases
+
+    @property
     def charger_level(self) -> str | None:
         """The charger level.
 

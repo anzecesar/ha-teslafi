@@ -31,8 +31,28 @@ from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from .base import TeslaFiEntity, TeslaFiSensorEntityDescription
 from .const import DOMAIN, SHIFTER_STATES
 from .coordinator import TeslaFiCoordinator
-from .model import TeslaFiTirePressure
+from .model import TeslaFiTirePressure, TeslaFiVehicle
 from .util import _float_or_none
+
+
+def _is_home(car: TeslaFiVehicle, hass: HomeAssistant) -> bool | None:
+    """Whether the car is in the home zone, or None if unknown."""
+    latitude = _float_or_none(car.get("latitude"))
+    longitude = _float_or_none(car.get("longitude"))
+    home = hass.states.get(zone.ENTITY_ID_HOME)
+    if latitude is None or longitude is None or home is None:
+        return None
+    return zone.in_zone(home, latitude, longitude)
+
+
+def _home_charging_power(car: TeslaFiVehicle, hass: HomeAssistant) -> float | None:
+    """Charging power in Watts while at home, otherwise 0. None if unknown."""
+    if not (power := car.charging_power):
+        return power
+    if (is_home := _is_home(car, hass)) is None:
+        return None
+    return round(power, 1) if is_home else 0.0
+
 
 SENSORS = [
     # region Generic car info
@@ -164,6 +184,17 @@ SENSORS = [
         entity_registry_enabled_default=False,
         value=lambda d, h: d.charger_voltage * d.charger_current,
         available=lambda u, d, h: u and d.is_plugged_in,
+    ),
+    TeslaFiSensorEntityDescription(
+        # Always available, so that the Energy dashboard can use it at all times.
+        key="_home_charging_power",
+        name="Home Charging Power",
+        icon="mdi:home-lightning-bolt",
+        suggested_display_precision=0,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        value=_home_charging_power,
     ),
     TeslaFiSensorEntityDescription(
         key="_charger_level",
@@ -369,19 +400,10 @@ class TeslaFiHomeChargingSensor(
             self._data = HomeChargingData(**stored.as_dict())
         await super().async_added_to_hass()
 
-    def _is_home(self) -> bool | None:
-        """Whether the car is in the home zone, or None if unknown."""
-        latitude = _float_or_none(self.car.get("latitude"))
-        longitude = _float_or_none(self.car.get("longitude"))
-        home = self.hass.states.get(zone.ENTITY_ID_HOME)
-        if latitude is None or longitude is None or home is None:
-            return None
-        return zone.in_zone(home, latitude, longitude)
-
     @override
     def _handle_coordinator_update(self) -> None:
         added = self.car.charge_energy_added
-        is_home = self._is_home()
+        is_home = _is_home(self.car, self.hass)
         # While the location is unknown, leave the energy to a later update
         if added is not None and is_home is not None:
             plugged_in_at_home = is_home and bool(self.car.is_plugged_in)

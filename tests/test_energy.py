@@ -33,6 +33,7 @@ HOME = {"latitude": "46.05", "longitude": "14.5"}
 AWAY = {"latitude": "45.55", "longitude": "13.73"}
 ADDED_ID = "sensor.test_car_energy_added"
 HOME_ID = "sensor.test_car_home_charging_energy"
+POWER_ID = "sensor.test_car_home_charging_power"
 
 
 class FakeCar:
@@ -94,6 +95,7 @@ async def car(hass):
     for key, entity_id in (
         ("charge_energy_added", ADDED_ID),
         ("_home_charging_energy", HOME_ID),
+        ("_home_charging_power", POWER_ID),
     ):
         registry.async_get_or_create(
             "sensor",
@@ -174,6 +176,44 @@ async def test_away_charging_not_counted(car):
     assert car.value(HOME_ID) == 7
 
 
+async def test_home_charging_power(hass, car):
+    """Power is only reported while charging at home, and 0 otherwise."""
+    await car.setup(
+        charger_voltage="228.161998",
+        charger_actual_current="13.0000001",
+        charger_phases="1",
+        charger_power="3.000",
+    )
+    attributes = hass.states.get(POWER_ID).attributes
+    assert attributes["state_class"] == "measurement"
+    assert attributes["device_class"] == "power"
+    assert attributes["unit_of_measurement"] == "W"
+
+    assert car.value(POWER_ID) == 0  # unplugged
+    await car.poll(state="Charging")
+    assert car.value(POWER_ID) == pytest.approx(2966.1)
+    await car.poll(state="Complete")
+    assert car.value(POWER_ID) == 0
+    await car.poll(state="Charging", **AWAY)
+    assert car.value(POWER_ID) == 0
+    await car.poll(**HOME)
+    assert car.value(POWER_ID) == pytest.approx(2966.1)
+    await car.poll(carState="Sleeping")
+    assert car.value(POWER_ID) == 0
+
+
+async def test_home_charging_power_unknown_location(hass, car):
+    await car.setup(
+        latitude="",
+        longitude="",
+        charging_state="Charging",
+        charger_power="3",
+    )
+    assert hass.states.get(POWER_ID).state == STATE_UNKNOWN
+    await car.poll(state="Stopped")
+    assert car.value(POWER_ID) == 0
+
+
 async def test_unknown_location_is_deferred(car):
     await car.setup(latitude="", longitude="")
     assert car.value(HOME_ID) == 0
@@ -229,11 +269,13 @@ async def test_statistics(hass, car, freezer):
 
     # This is what the Energy dashboard checks for "Statistics not defined"
     metadata = await get_instance(hass).async_add_executor_job(
-        partial(get_metadata, hass, statistic_ids={ADDED_ID, HOME_ID})
+        partial(get_metadata, hass, statistic_ids={ADDED_ID, HOME_ID, POWER_ID})
     )
     assert ADDED_ID in metadata
     assert HOME_ID in metadata
-    assert all(meta["has_sum"] for _, meta in metadata.values())
+    assert POWER_ID in metadata
+    assert metadata[ADDED_ID][1]["has_sum"]
+    assert metadata[HOME_ID][1]["has_sum"]
 
     # Home session, stopped and resumed
     await car.poll("4", "Charging", chargeNumber="1")

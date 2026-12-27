@@ -1,6 +1,8 @@
 """Test for Model class"""
 from datetime import datetime
 
+import pytest
+
 from custom_components.teslafi.model import (
     TeslaFiVehicle,
     TeslaFiTirePressure,
@@ -622,3 +624,39 @@ def test_TeslaFiTirePressure_convert_unit():
     """Test TeslaFiTirePressure class convert_unit method"""
     
     assert TeslaFiTirePressure.convert_unit("psi") == "psi"
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        ({"charger_phases": "1", "charger_power": "3"}, 3680),
+        ({"charger_phases": "3", "charger_power": "11"}, 11040),
+        # Really 2 phases, and 3 phases that are reported as 2
+        ({"charger_phases": "2", "charger_power": "7"}, 7360),
+        ({"charger_phases": "2", "charger_power": "11"}, 11040),
+        # Fall back to the reported power
+        ({"charger_phases": "", "charger_power": "3"}, 3000),
+        ({"charger_phases": None, "charger_power": "3"}, 3000),
+        ({"charger_phases": "1", "charger_voltage": "", "charger_power": "3"}, 3000),
+        (
+            {"charger_phases": "1", "charger_power": "150", "fast_charger_present": "1"},
+            150000,
+        ),
+        ({"charger_phases": ""}, None),
+        # Not charging
+        ({"charger_phases": "1", "charging_state": "Complete"}, 0),
+        ({"charger_phases": "1", "charging_state": None}, 0),
+        ({"charger_phases": "1", "carState": "Sleeping"}, 0),
+    ],
+)
+def test_TeslaFiVehicle_charging_power(data, expected):
+    """Test TeslaFiVehicle class charging_power property"""
+    vehicle = TeslaFiVehicle(
+        {
+            "carState": "Charging",
+            "charging_state": "Charging",
+            "charger_voltage": "230",
+            "charger_actual_current": "16",
+        }
+        | data
+    )
+    assert vehicle.charging_power == expected
